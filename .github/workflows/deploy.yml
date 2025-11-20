@@ -1,0 +1,132 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+        - dev
+        - staging
+        - production
+
+  push:
+    branches:
+      - main
+    paths:
+      - 'deployments/kubernetes/overlays/production/**'
+
+env:
+  ARGOCD_SERVER: ${{ secrets.ARGOCD_SERVER }}
+  ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+
+jobs:
+  deploy-staging:
+    name: Deploy to Staging
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment:
+      name: staging
+      url: https://staging.saas-factory.io
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install ArgoCD CLI
+      run: |
+        curl -sSL -o /usr/local/bin/argocd https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+        chmod +x /usr/local/bin/argocd
+
+    - name: Deploy to staging
+      run: |
+        argocd app sync saas-factory-staging \
+          --server ${{ env.ARGOCD_SERVER }} \
+          --auth-token ${{ env.ARGOCD_AUTH_TOKEN }} \
+          --revision ${{ github.sha }} \
+          --prune \
+          --force
+
+    - name: Wait for deployment
+      run: |
+        argocd app wait saas-factory-staging \
+          --server ${{ env.ARGOCD_SERVER }} \
+          --auth-token ${{ env.ARGOCD_AUTH_TOKEN }} \
+          --timeout 600
+
+    - name: Run smoke tests
+      run: |
+        # Simple health check
+        curl -f https://staging-api.saas-factory.io/health || exit 1
+
+  deploy-production:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'production'
+    environment:
+      name: production
+      url: https://api.saas-factory.io
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install ArgoCD CLI
+      run: |
+        curl -sSL -o /usr/local/bin/argocd https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+        chmod +x /usr/local/bin/argocd
+
+    - name: Deploy to production
+      run: |
+        argocd app sync saas-factory-production \
+          --server ${{ env.ARGOCD_SERVER }} \
+          --auth-token ${{ env.ARGOCD_AUTH_TOKEN }} \
+          --revision ${{ github.sha }} \
+          --prune
+
+    - name: Wait for deployment
+      run: |
+        argocd app wait saas-factory-production \
+          --server ${{ env.ARGOCD_SERVER }} \
+          --auth-token ${{ env.ARGOCD_AUTH_TOKEN }} \
+          --timeout 600
+
+    - name: Run smoke tests
+      run: |
+        # Health check
+        curl -f https://api.saas-factory.io/health || exit 1
+
+        # Basic API test
+        response=$(curl -s https://api.saas-factory.io/v1/opportunities)
+        echo "$response" | jq -e '.status == "ok"' || exit 1
+
+    - name: Create release
+      uses: actions/create-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: release-${{ github.run_number }}
+        release_name: Production Release ${{ github.run_number }}
+        body: |
+          Production deployment completed successfully.
+
+          Commit: ${{ github.sha }}
+          Author: ${{ github.actor }}
+        draft: false
+        prerelease: false
+
+    - name: Notify Slack
+      if: always()
+      uses: slack/action@v1
+      with:
+        status: ${{ job.status }}
+        text: |
+          Production deployment ${{ job.status }}
+          Environment: production
+          Commit: ${{ github.sha }}
+          Author: ${{ github.actor }}
+      env:
+        SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}

@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir:*)",
+      "Bash(go mod init:*)",
+      "Bash(tree:*)",
+      "Bash(go get:*)",
+      "Bash(chmod:*)",
+      "Bash(go test:*)",
+      "Bash(go mod tidy:*)",
+      "Bash(docker-compose ps:*)",
+      "Bash(./scripts/validate-phase1.sh:*)",
+      "Bash(./scripts/validate-phase2.sh:*)",
+      "Bash(git init:*)",
+      "Bash(git remote add:*)",
+      "Bash(git add:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

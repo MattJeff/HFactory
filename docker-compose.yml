@@ -1,0 +1,189 @@
+version: '3.8'
+
+services:
+  # PostgreSQL for Event Store
+  postgres-events:
+    image: timescale/timescaledb:latest-pg14
+    container_name: saas-factory-postgres-events
+    environment:
+      POSTGRES_USER: event_store
+      POSTGRES_PASSWORD: changeme
+      POSTGRES_DB: event_store
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-events-data:/var/lib/postgresql/data
+    networks:
+      - saas-factory
+
+  # PostgreSQL for Projections
+  postgres-projections:
+    image: postgres:14-alpine
+    container_name: saas-factory-postgres-projections
+    environment:
+      POSTGRES_USER: projections
+      POSTGRES_PASSWORD: changeme
+      POSTGRES_DB: projections
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-projections-data:/var/lib/postgresql/data
+    networks:
+      - saas-factory
+
+  # NATS JetStream
+  nats:
+    image: nats:2.10-alpine
+    container_name: saas-factory-nats
+    command:
+      - "-js"
+      - "-sd"
+      - "/data"
+      - "-m"
+      - "8222"
+    ports:
+      - "4222:4222"  # Client connections
+      - "8222:8222"  # HTTP monitoring
+      - "6222:6222"  # Cluster
+    volumes:
+      - nats-data:/data
+    networks:
+      - saas-factory
+
+  # Redis
+  redis:
+    image: redis:7-alpine
+    container_name: saas-factory-redis
+    command: redis-server --appendonly yes --appendfsync everysec
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - saas-factory
+
+  # TypeSense for Search
+  typesense:
+    image: typesense/typesense:0.25.1
+    container_name: saas-factory-typesense
+    environment:
+      TYPESENSE_DATA_DIR: /data
+      TYPESENSE_API_KEY: changeme
+      TYPESENSE_ENABLE_CORS: "true"
+    ports:
+      - "8108:8108"
+    volumes:
+      - typesense-data:/data
+    networks:
+      - saas-factory
+
+  # ClickHouse for Analytics
+  clickhouse:
+    image: clickhouse/clickhouse-server:23-alpine
+    container_name: saas-factory-clickhouse
+    ports:
+      - "8123:8123"  # HTTP interface
+      - "9000:9000"  # Native client
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./deployments/docker/clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    environment:
+      CLICKHOUSE_DB: analytics
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    networks:
+      - saas-factory
+
+  # Prometheus
+  prometheus:
+    image: prom/prometheus:v2.45.0
+    container_name: saas-factory-prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deployments/docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - saas-factory
+
+  # Grafana
+  grafana:
+    image: grafana/grafana:10.0.3
+    container_name: saas-factory-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_INSTALL_PLUGINS: grafana-piechart-panel
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./deployments/docker/grafana/provisioning:/etc/grafana/provisioning:ro
+    networks:
+      - saas-factory
+    depends_on:
+      - prometheus
+
+  # Jaeger for Tracing
+  jaeger:
+    image: jaegertracing/all-in-one:1.48
+    container_name: saas-factory-jaeger
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "5775:5775/udp"   # Zipkin/Thrift
+      - "6831:6831/udp"   # Thrift compact
+      - "6832:6832/udp"   # Thrift binary
+      - "5778:5778"       # Config
+      - "16686:16686"     # Web UI
+      - "14268:14268"     # Jaeger collector
+      - "14250:14250"     # gRPC
+      - "4317:4317"       # OTLP gRPC
+      - "4318:4318"       # OTLP HTTP
+    networks:
+      - saas-factory
+
+  # Loki for Logs
+  loki:
+    image: grafana/loki:2.9.1
+    container_name: saas-factory-loki
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki-data:/loki
+    networks:
+      - saas-factory
+
+  # Promtail (log collector for Loki)
+  promtail:
+    image: grafana/promtail:2.9.1
+    container_name: saas-factory-promtail
+    volumes:
+      - /var/log:/var/log:ro
+      - ./deployments/docker/promtail/promtail.yml:/etc/promtail/config.yml:ro
+    command: -config.file=/etc/promtail/config.yml
+    networks:
+      - saas-factory
+    depends_on:
+      - loki
+
+networks:
+  saas-factory:
+    driver: bridge
+
+volumes:
+  postgres-events-data:
+  postgres-projections-data:
+  redis-data:
+  nats-data:
+  typesense-data:
+  clickhouse-data:
+  prometheus-data:
+  grafana-data:
+  loki-data:
